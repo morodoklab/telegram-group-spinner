@@ -4,26 +4,32 @@ import logging
 import os
 import sys
 from functools import wraps
+from html import escape
 from pathlib import Path
 
 from dotenv import load_dotenv
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import InvalidToken, TelegramError
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
     filters,
 )
 
+import db
+
 log = logging.getLogger("group_spinner")
 
 BASE_DIR = Path(__file__).resolve().parent
 MESSAGE_LIMIT = 4096
+POPUP_LIMIT = 200
 
 ADMINS_ONLY = "Only group admins can do this."
 ADMIN_CHECK_FAILED = "I couldn't check who the group admins are. Please try again."
+NO_CLASS = "Set up the class first with /setupclass."
 HELP = """I split a class into random, even project groups.
 
 Once per class
@@ -87,6 +93,32 @@ async def reply(update: Update, context, text: str, markup=None) -> None:
         )
 
 
+async def answer(query, text: str, alert: bool = False) -> None:
+    """Answer a button tap. An expired tap must not undo work already saved."""
+    try:
+        await query.answer(text[:POPUP_LIMIT], show_alert=alert)
+    except TelegramError as error:
+        log.warning("Could not answer a button tap: %s", error)
+
+
+async def edit(bot, chat_id: int, message_id: int, text: str, markup=None) -> bool:
+    """Edit a message. Log a failure and return False instead of raising."""
+    try:
+        await bot.edit_message_text(
+            text, chat_id, message_id, parse_mode="HTML", reply_markup=markup
+        )
+    except TelegramError as error:
+        if "message is not modified" in str(error).lower():
+            return True
+        log.warning("Could not edit a message: %s", error)
+        return False
+    return True
+
+
+def button(text: str, data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text, callback_data=data)
+
+
 # --- Admin checks ---
 
 
@@ -119,6 +151,49 @@ def admin_command(handler):
     return wrapper
 
 
+# --- Class list ---
+
+JOIN_BUTTON = InlineKeyboardMarkup([[button("Join class", "join")]])
+
+
+async def join_text(context, chat_id: int) -> str:
+    """Return the Join class message with the current count."""
+    count = f"{len(db.active_students(context.bot_data['db'], chat_id))} joined"
+    try:
+        members = await context.bot.get_chat_member_count(chat_id) - 1  # Not this bot.
+        count += f" · about {members} people in this group"
+    except TelegramError as error:
+        log.warning("Could not count group members: %s", error)
+    return (
+        "<b>Join the class</b>\n"
+        "Tap the button once. You'll be included in every project.\n\n" + count
+    )
+
+
+def student_line(student) -> str:
+    return f"{student['student_no']}. {escape(student['name'])}"
+
+
+def find_students(conn, chat_id: int, args: list[str]) -> tuple[list, list[str]]:
+    """Find active students by number. Also return the numbers that were not found."""
+    by_number = {str(s["student_no"]): s for s in db.active_students(conn, chat_id)}
+    numbers = list(dict.fromkeys(" ".join(args).replace(",", " ").split()))
+    found = [by_number[number] for number in numbers if number in by_number]
+    return found, [number for number in numbers if number not in by_number]
+
+
+def change_report(sections: list[tuple[str, list]], missing: list[str]) -> str:
+    """Describe which students changed and which numbers were not found."""
+    blocks = [
+        f"<b>{title}</b>\n" + "\n".join(student_line(student) for student in students)
+        for title, students in sections
+        if students
+    ]
+    if missing:
+        blocks.append("Not found: " + escape(", ".join(missing)[:500]))
+    return "\n\n".join(blocks)
+
+
 # --- Commands ---
 
 
@@ -132,7 +207,77 @@ async def private_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 @admin_command
 async def setup_class(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await reply(update, context, "Class setup is coming soon.")
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    db.create_class(conn, chat_id)
+    text = await join_text(context, chat_id)
+    await reply(update, context, text, JOIN_BUTTON)
+
+
+@admin_command
+async def students_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    if not db.class_exists(conn, chat_id):
+        await reply(update, context, NO_CLASS)
+        return
+    students = db.active_students(conn, chat_id)
+    if not students:
+        await reply(update, context, "Nobody has joined the class yet.")
+        return
+    lines = [f"<b>Class list</b> ({len(students)})"]
+    lines += [student_line(student) for student in students]
+    await reply(update, context, "\n".join(lines))
+
+
+@admin_command
+async def remove_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    if not db.class_exists(conn, chat_id):
+        await reply(update, context, NO_CLASS)
+        return
+    found, missing = find_students(conn, chat_id, context.args)
+    if not found and not missing:
+        await reply(update, context, "Please add student numbers, for example /remove 12.")
+        return
+    for student in found:
+        db.deactivate_student(conn, chat_id, student["user_id"])
+    await reply(update, context, change_report([("Removed from the class", found)], missing))
+
+
+# --- Buttons ---
+
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    action, *values = query.data.split(":")
+    user = query.from_user
+    try:
+        db.refresh_name(
+            context.bot_data["db"], update.effective_chat.id, user.id, user.full_name
+        )
+        await BUTTONS[action](update, context, *values)
+    except Exception:
+        # Always answer, or the button keeps loading for the user.
+        await answer(query, "Something went wrong. Please try again.", alert=True)
+        raise
+
+
+async def on_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    if not db.class_exists(conn, chat_id):
+        await answer(query, NO_CLASS, alert=True)
+        return
+    if not db.add_student(conn, chat_id, query.from_user.id, query.from_user.full_name):
+        await answer(query, "You're already in this class.")
+        return
+    await answer(query, "You're in. You won't need to join again.")
+    text = await join_text(context, chat_id)
+    await edit(context.bot, chat_id, query.message.message_id, text, JOIN_BUTTON)
+
+
+BUTTONS = {
+    "join": on_join,
+}
 
 
 # --- Startup ---
@@ -142,11 +287,12 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     log.error("Error while handling an update", exc_info=context.error)
 
 
-def build_app(token: str, request=None) -> Application:
+def build_app(token: str, conn, request=None) -> Application:
     builder = Application.builder().token(token)
     if request is not None:  # Tests replace the network layer here.
         builder = builder.request(request).get_updates_request(request)
     app = builder.build()
+    app.bot_data["db"] = conn
 
     # Only new messages: editing an old command must not run it again.
     new = filters.UpdateType.MESSAGE
@@ -157,8 +303,11 @@ def build_app(token: str, request=None) -> Application:
     in_group = new & filters.ChatType.GROUPS
     for name, handler in {
         "setupclass": setup_class,
+        "students": students_command,
+        "remove": remove_command,
     }.items():
         app.add_handler(CommandHandler(name, handler, in_group))
+    app.add_handler(CallbackQueryHandler(on_button))
     app.add_error_handler(on_error)
     return app
 
@@ -185,13 +334,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, handlers=[console])
     logging.getLogger("httpx").setLevel(logging.WARNING)  # Its request logs show the token.
 
+    conn = db.connect(BASE_DIR / "group_spinner.db")
     try:
-        build_app(token).run_polling(
+        build_app(token, conn).run_polling(
             allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY, Update.CHAT_MEMBER]
         )
     except InvalidToken:
         # The original error text contains the token, so do not show it.
         sys.exit("Telegram rejected BOT_TOKEN. Check the value in .env.")
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

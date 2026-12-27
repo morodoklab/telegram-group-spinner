@@ -10,6 +10,7 @@ from telegram import Update
 from telegram.request import BaseRequest
 
 import bot
+import db
 
 CHAT = -100
 TEACHER = 1
@@ -70,10 +71,11 @@ class FakeRequest(BaseRequest):
 class Telegram:
     """Send updates to the bot and look at what it called."""
 
-    def __init__(self, *args):
+    def __init__(self):
+        self.conn = db.connect(":memory:")
         self.request = FakeRequest()
         self.loop = asyncio.new_event_loop()
-        self.app = bot.build_app("123:TEST", *args, request=self.request)
+        self.app = bot.build_app("123:TEST", self.conn, request=self.request)
         self.loop.run_until_complete(self.app.initialize())
         self.request.calls.clear()
         self.update_ids = itertools.count(1)
@@ -81,6 +83,7 @@ class Telegram:
     def close(self):
         self.loop.run_until_complete(self.app.shutdown())
         self.loop.close()
+        self.conn.close()
 
     def update(self, **content):
         """Process one update and return the API calls it caused."""
@@ -100,6 +103,23 @@ class Telegram:
         entity = {"type": "bot_command", "offset": 0, "length": len(text.split()[0])}
         calls = self.message(sender, text=text, entities=[entity], **fields)
         return "\n".join(c.text for c in calls if c.method == "sendMessage")
+
+    def tap(self, data, sender, name=None, message_id=500):
+        """Tap a button and return (popup text, message edits)."""
+        message = {"message_id": message_id, "date": 1, "text": "x",
+                   "chat": {"id": CHAT, "type": "supergroup"}}
+        calls = self.update(callback_query={
+            "id": "1", "from": user(sender, name), "chat_instance": "1",
+            "data": data, "message": message,
+        })
+        popups = [c.text for c in calls if c.method == "answerCallbackQuery"]
+        assert popups, "every tap must be answered"
+        return popups[0], [c for c in calls if c.method == "editMessageText"]
+
+    def join(self, *user_ids):
+        self.command("/setupclass")
+        for user_id in user_ids:
+            self.tap("join", user_id)
 
 
 @pytest.fixture
