@@ -114,7 +114,7 @@ def test_long_class_list_is_split(tg):
     assert "\n".join(parts).count("N" * 60) == 100
 
 
-ADMIN_COMMANDS = ["/setupclass", "/students", "/remove 1", "/newproject X", "/skip 1", "/unskip 1"]
+ADMIN_COMMANDS = ["/setupclass", "/students", "/remove 1", "/newproject X", "/skip 1", "/unskip 1", "/spin 2"]
 
 
 @pytest.mark.parametrize("command", ADMIN_COMMANDS)
@@ -191,3 +191,57 @@ def test_tapping_a_button_refreshes_the_name(tg):
     tg.command("/newproject Topic")
     tg.tap(f"skip:{current_id(tg)}", 11, name="New Name")
     assert "1. New Name" in tg.command("/students")
+
+
+# --- Spin ---
+
+
+def start(tg, count, topic="Topic"):
+    tg.join(*range(11, 11 + count))
+    tg.command(f"/newproject {topic}")
+    return current_id(tg)
+
+
+@pytest.mark.parametrize(
+    "count, command, expected",
+    [
+        (5, "/spin", "Please add a group size, for example /spin 5."),
+        (5, "/spin five", "Please add a group size, for example /spin 5."),
+        (5, "/spin 1", "Group size must be at least 2."),
+        (1, "/spin 1", "Group size must be at least 2."),
+        (2, "/spin 2", "Only 2 taking part so far. At least 3 students are needed to make groups."),
+        (5, "/spin 5", "Not possible: only 5 students are taking part, so I can't make groups of 5. "
+                       "Try a size from 2 to 4."),
+        (5, "/spin 10", "Not possible: only 5 students are taking part, so I can't make groups of 10. "
+                        "Try a size from 2 to 4."),
+    ],
+)
+def test_spin_checks(tg, count, command, expected):
+    project_id = start(tg, count)
+    assert tg.command(command) == expected
+    assert db.get_groups(tg.conn, project_id) == []
+
+
+def test_spin_without_a_project(tg):
+    assert tg.command("/spin") == bot.NO_PROJECT
+
+
+def test_spin_posts_a_draft_without_skipped_or_removed_students(tg):
+    project_id = start(tg, 7, "A & B")
+    tg.tap(f"skip:{project_id}", 11)
+    tg.command("/remove 2")
+    text = tg.command("/spin@TestSpinnerBot 3")
+    assert "Draft groups: A &amp; B" in text and "5 students in 2 groups" in text
+    names = [name for group in db.get_groups(tg.conn, project_id) for name in group]
+    assert sorted(names) == [f"Student {n}" for n in range(13, 18)]
+    assert all(name in text for name in names)
+
+
+def test_failed_spin_keeps_the_draft(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 2")
+    before = db.get_groups(tg.conn, project_id)
+    for command in ("/spin", "/spin 1", "/spin 5", "/spin 10"):
+        tg.command(command)
+    assert db.get_groups(tg.conn, project_id) == before
+    assert db.get_project(tg.conn, CHAT, project_id)["draft_no"] == 1
