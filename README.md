@@ -13,7 +13,7 @@ Students join the class **once**. The bot remembers them and includes them in ev
 
 **For every project**
 
-1. A teacher sends `/newproject Mobile App Design`. Everyone in the class is included. Anyone not taking part taps **Skip this project**.
+1. A teacher sends `/newproject Mobile App Design`. Everyone in the class is included. To leave out someone who is absent, the teacher sends `/skip` with their student number. Students can't skip a project themselves.
 2. A teacher sends `/spin 5` to make groups of **up to** 5 students. Group sizes never differ by more than 1, so 23 students become 5, 5, 5, 4 and 4.
 3. **Spin again** makes a new random split. **Confirm** locks the groups.
 

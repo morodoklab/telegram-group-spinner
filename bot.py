@@ -34,6 +34,7 @@ POPUP_LIMIT = 200
 TOPIC_LIMIT = 200
 
 ADMINS_ONLY = "Only group admins can do this."
+SKIP_REMOVED = "Only a teacher can leave a student out of a project."
 OLD_MESSAGE = "This is an old message"
 ADMIN_CHECK_FAILED = "I couldn't check who the group admins are. Please try again."
 NO_CLASS = "Set up the class first with /setupclass."
@@ -46,7 +47,7 @@ Once per class
 
 For every project
 1. An admin sends /newproject Mobile App Design. Everyone in the class is included. \
-Anyone not taking part taps Skip this project.
+Only admins can leave someone out, with /skip.
 2. An admin sends /spin 5 to make groups of up to 5 students.
 3. Spin again makes a new random split. Confirm locks the groups.
 
@@ -205,16 +206,12 @@ def change_report(sections: list[tuple[str, list]], missing: list[str]) -> str:
 # --- Projects ---
 
 
-def project_message(conn, project) -> tuple[str, InlineKeyboardMarkup]:
+def project_message(conn, project) -> str:
     count = len(db.participants(conn, project["id"]))
-    text = (
+    return (
         f"<b>New project: {escape(project['topic'])}</b>\n"
         f"{count} taking part\n\n"
-        "Everyone in the class is included. Not taking part? Tap the button. "
-        "Tap it again to come back."
-    )
-    return text, InlineKeyboardMarkup(
-        [[button("Skip this project", f"skip:{project['id']}")]]
+        "Everyone in the class is included."
     )
 
 
@@ -361,10 +358,10 @@ async def new_project(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await reply(update, context, f"Please keep the topic under {TOPIC_LIMIT} characters.")
         return
     project_id, replaced = db.create_project(conn, chat_id, topic)
-    text, markup = project_message(conn, db.get_project(conn, chat_id, project_id))
+    text = project_message(conn, db.get_project(conn, chat_id, project_id))
     if replaced:
         text += "\n\nThis replaced the old project, which is now cancelled."
-    await reply(update, context, text, markup)
+    await reply(update, context, text)
 
 
 async def change_skips(update: Update, context, skip: bool) -> None:
@@ -446,24 +443,9 @@ async def on_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await edit(context.bot, chat_id, query.message.message_id, text, JOIN_BUTTON)
 
 
-async def on_skip(update: Update, context: ContextTypes.DEFAULT_TYPE, project_id: str) -> None:
-    query = update.callback_query
-    conn, chat_id = context.bot_data["db"], update.effective_chat.id
-    project = db.get_project(conn, chat_id, int(project_id))
-    if project is None or project["status"] not in ("open", "draft"):
-        await answer(query, "This project is closed.", alert=True)
-        return
-    student = db.get_student(conn, chat_id, query.from_user.id)
-    if student is None or not student["active"]:
-        await answer(query, "You're not in the class list. Tap Join class first.", alert=True)
-        return
-    if db.set_skip(conn, project["id"], student["user_id"], True):
-        await answer(query, "You're skipping this project. Tap again to come back.")
-    else:
-        db.set_skip(conn, project["id"], student["user_id"], False)
-        await answer(query, "You're back in this project.")
-    text, markup = project_message(conn, project)
-    await edit(context.bot, chat_id, query.message.message_id, text, markup)
+async def on_old_skip(update: Update, context: ContextTypes.DEFAULT_TYPE, *values: str) -> None:
+    """Refuse the Skip button still shown on messages from an earlier version."""
+    await answer(update.callback_query, SKIP_REMOVED, alert=True)
 
 
 def admin_button(handler):
@@ -531,7 +513,7 @@ async def on_confirm(update: Update, context, project, message_ids: list[int]) -
 
 BUTTONS = {
     "join": on_join,
-    "skip": on_skip,
+    "skip": on_old_skip,
     "again": on_spin_again,
     "confirm": on_confirm,
 }

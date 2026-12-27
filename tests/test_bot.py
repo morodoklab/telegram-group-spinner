@@ -148,32 +148,24 @@ def test_students_who_joined_once_are_in_every_project(tg):
     tg.join(11, 12, 13)
     text = tg.command("/newproject A & B")
     assert "A &amp; B" in text and "3 taking part" in text and "replaced" not in text
-    tg.tap(f"skip:{current_id(tg)}", 11)
+    tg.command("/skip 1")
     for topic in ("Second", "Third"):
         text = tg.command(f"/newproject {topic}")
         assert "3 taking part" in text and "replaced" in text
 
 
-def test_skip_button_toggles(tg):
+def test_students_cannot_skip_a_project_themselves(tg):
     tg.join(11, 12, 13)
-    tg.command("/newproject Topic")
-    data = f"skip:{current_id(tg)}"
-    popup, edits = tg.tap(data, 11)
-    assert "You're skipping" in popup and "2 taking part" in edits[0].text
-    assert "1. Student 11 (skipping this project)" in tg.command("/students")
-    popup, edits = tg.tap(data, 11)
-    assert "You're back" in popup and "3 taking part" in edits[0].text
+    calls = tg.message(
+        text="/newproject Topic", entities=[{"type": "bot_command", "offset": 0, "length": 11}]
+    )
+    sent = [c for c in calls if c.method == "sendMessage"]
+    assert len(sent) == 1 and not hasattr(sent[0], "reply_markup")
 
-
-def test_skip_button_refuses_outsiders_and_closed_projects(tg):
-    tg.join(11, 12, 13)
-    tg.command("/newproject Topic")
-    data = f"skip:{current_id(tg)}"
-    assert tg.tap(data, 77)[0] == "You're not in the class list. Tap Join class first."
-    tg.command("/remove 1")
-    assert tg.tap(data, 11)[0] == "You're not in the class list. Tap Join class first."
-    tg.command("/newproject Another")
-    assert tg.tap(data, 12)[0] == "This project is closed."
+    # The button on a message from an earlier version changes nothing.
+    before = list(tg.conn.iterdump())
+    assert tg.tap(f"skip:{current_id(tg)}", 11) == (bot.SKIP_REMOVED, [])
+    assert list(tg.conn.iterdump()) == before
 
 
 def test_skip_and_unskip_commands(tg):
@@ -184,6 +176,7 @@ def test_skip_and_unskip_commands(tg):
     assert "for example /unskip 4 7" in tg.command("/unskip")
     text = tg.command("/skip 1, 2 9")
     assert "Student 11" in text and "Student 12" in text and "Not found: 9" in text
+    assert "1. Student 11 (skipping this project)" in tg.command("/students")
     assert "Already skipping" in tg.command("/skip 1")
     assert "Back in this project" in tg.command("/unskip 1")
     assert [s["user_id"] for s in db.participants(tg.conn, current_id(tg))] == [11, 13]
@@ -191,8 +184,7 @@ def test_skip_and_unskip_commands(tg):
 
 def test_tapping_a_button_refreshes_the_name(tg):
     tg.join(11)
-    tg.command("/newproject Topic")
-    tg.tap(f"skip:{current_id(tg)}", 11, name="New Name")
+    tg.tap("join", 11, name="New Name")
     assert "1. New Name" in tg.command("/students")
 
 
@@ -231,7 +223,7 @@ def test_spin_without_a_project(tg):
 
 def test_spin_posts_a_draft_without_skipped_or_removed_students(tg):
     project_id = start(tg, 7, "A & B")
-    tg.tap(f"skip:{project_id}", 11)
+    tg.command("/skip 1")
     tg.command("/remove 2")
     text = tg.command("/spin@TestSpinnerBot 3")
     assert "Draft groups: A &amp; B" in text and "5 students in 2 groups" in text
@@ -316,7 +308,7 @@ def test_confirm_refuses_when_the_list_changed(tg, change):
     elif change == "leave":
         tg.command("/remove 1")
     else:
-        tg.tap(f"skip:{project_id}", 11 if change == "skip" else 16)
+        tg.command("/skip 1" if change == "skip" else "/unskip 6")
     assert tg.tap(f"confirm:{project_id}:1:", 1) == (CHANGED, [])
     assert status(tg, project_id) == "draft"
     tg.tap(f"again:{project_id}:1:", 1)
