@@ -30,6 +30,7 @@ POPUP_LIMIT = 200
 TOPIC_LIMIT = 200
 
 ADMINS_ONLY = "Only group admins can do this."
+OLD_MESSAGE = "This is an old message"
 ADMIN_CHECK_FAILED = "I couldn't check who the group admins are. Please try again."
 NO_CLASS = "Set up the class first with /setupclass."
 NO_PROJECT = "There's no open project. Start one with /newproject."
@@ -461,9 +462,74 @@ async def on_skip(update: Update, context: ContextTypes.DEFAULT_TYPE, project_id
     await edit(context.bot, chat_id, query.message.message_id, text, markup)
 
 
+def admin_button(handler):
+    """Run a draft button only for admins, and only on the project's newest draft."""
+
+    @wraps(handler)
+    async def wrapper(update, context, project_id: str, draft_no: str, ids: str = "") -> None:
+        query, chat_id = update.callback_query, update.effective_chat.id
+        try:
+            allowed = await is_admin(context.bot, chat_id, query.from_user.id)
+        except TelegramError as error:
+            log.warning("Admin check failed: %s", error)
+            await answer(query, ADMIN_CHECK_FAILED, alert=True)
+            return
+        if not allowed:
+            await answer(query, ADMINS_ONLY, alert=True)
+            return
+        project = db.get_project(context.bot_data["db"], chat_id, int(project_id))
+        if (
+            project is None
+            or project["status"] not in ("draft", "locked")
+            or project["draft_no"] != int(draft_no)
+        ):
+            await answer(query, OLD_MESSAGE, alert=True)
+            return
+        message_ids = [int(value) for value in ids.split(".") if value]
+        await handler(update, context, project, message_ids + [query.message.message_id])
+
+    return wrapper
+
+
+@admin_button
+async def on_spin_again(update: Update, context, project, message_ids: list[int]) -> None:
+    query, conn = update.callback_query, context.bot_data["db"]
+    if project["status"] == "locked":
+        await answer(query, OLD_MESSAGE, alert=True)
+        return
+    problem = spin(conn, project, project["group_size"])
+    if problem:
+        await answer(query, problem, alert=True)
+        return
+    project = db.get_project(conn, update.effective_chat.id, project["id"])
+    if await show_groups(update, context, project, message_ids):
+        await answer(query, "New groups are ready.")
+    else:
+        text = f"I couldn't update this message. Send /spin {project['group_size']} instead."
+        await answer(query, text, alert=True)
+
+
+@admin_button
+async def on_confirm(update: Update, context, project, message_ids: list[int]) -> None:
+    query, conn = update.callback_query, context.bot_data["db"]
+    # A locked project can still show this button if the last edit failed. Tapping it
+    # again shows the final groups; it never changes them.
+    if project["status"] == "draft" and not db.lock_project(conn, project["id"]):
+        await answer(query, "The student list changed. Please spin again.", alert=True)
+        return
+    project = db.get_project(conn, update.effective_chat.id, project["id"])
+    if await show_groups(update, context, project, message_ids):
+        await answer(query, "The groups are final.")
+    else:
+        text = "The groups are saved, but I couldn't update this message. Tap Confirm again soon."
+        await answer(query, text, alert=True)
+
+
 BUTTONS = {
     "join": on_join,
     "skip": on_skip,
+    "again": on_spin_again,
+    "confirm": on_confirm,
 }
 
 

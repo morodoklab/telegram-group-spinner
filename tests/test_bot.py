@@ -245,3 +245,123 @@ def test_failed_spin_keeps_the_draft(tg):
         tg.command(command)
     assert db.get_groups(tg.conn, project_id) == before
     assert db.get_project(tg.conn, CHAT, project_id)["draft_no"] == 1
+
+
+# --- Spin again and Confirm ---
+
+CHANGED = "The student list changed. Please spin again."
+
+
+def status(tg, project_id):
+    return db.get_project(tg.conn, CHAT, project_id)["status"]
+
+
+def test_spin_again_then_confirm(tg):
+    project_id = start(tg, 10)
+    tg.command("/spin 3")
+    popup, edits = tg.tap(f"again:{project_id}:1:", 1, message_id=600)
+    assert popup == "New groups are ready."
+    assert edits[0].message_id == 600
+    labels = [b["callback_data"] for b in edits[0].reply_markup["inline_keyboard"][0]]
+    assert labels == [f"confirm:{project_id}:2:", f"again:{project_id}:2:"]
+
+    groups = db.get_groups(tg.conn, project_id)
+    popup, edits = tg.tap(labels[0], 1, message_id=600)
+    assert status(tg, project_id) == "locked"
+    assert "Final groups" in edits[0].text
+    assert not hasattr(edits[0], "reply_markup")
+
+    # Nothing can change locked groups.
+    assert tg.tap(labels[1], 1)[0] == bot.OLD_MESSAGE
+    assert tg.command("/spin 2") == bot.NO_PROJECT
+    tg.command("/remove 1")
+    tg.tap(labels[0], 1)
+    assert db.get_groups(tg.conn, project_id) == groups
+
+
+def test_old_buttons_do_nothing(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 2")
+    tg.command("/spin 3")
+    before = list(tg.conn.iterdump())
+    for action in ("confirm", "again"):
+        popup, edits = tg.tap(f"{action}:{project_id}:1:", 1)
+        assert popup == bot.OLD_MESSAGE and not edits
+    assert list(tg.conn.iterdump()) == before
+
+    tg.command("/newproject Another")
+    assert tg.tap(f"confirm:{project_id}:2:", 1)[0] == bot.OLD_MESSAGE
+    assert status(tg, project_id) == "cancelled"
+
+
+def test_non_admins_cannot_use_admin_buttons(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 2")
+    before = list(tg.conn.iterdump())
+    for action in ("confirm", "again"):
+        assert tg.tap(f"{action}:{project_id}:1:", 11) == (bot.ADMINS_ONLY, [])
+    assert list(tg.conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("change", ["join", "leave", "skip", "return"])
+def test_confirm_refuses_when_the_list_changed(tg, change):
+    project_id = start(tg, 6)
+    tg.command("/skip 6")
+    tg.command("/spin 2")
+    if change == "join":
+        tg.tap("join", 50)
+    elif change == "leave":
+        tg.command("/remove 1")
+    else:
+        tg.tap(f"skip:{project_id}", 11 if change == "skip" else 16)
+    assert tg.tap(f"confirm:{project_id}:1:", 1) == (CHANGED, [])
+    assert status(tg, project_id) == "draft"
+    tg.tap(f"again:{project_id}:1:", 1)
+    tg.tap(f"confirm:{project_id}:2:", 1)
+    assert status(tg, project_id) == "locked"
+
+
+def test_spin_again_repeats_the_size_checks(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 4")
+    before = db.get_groups(tg.conn, project_id)
+    tg.command("/skip 1")
+    popup, edits = tg.tap(f"again:{project_id}:1:", 1)
+    assert popup.startswith("Not possible: only 4 students") and not edits
+    assert db.get_groups(tg.conn, project_id) == before
+
+
+def test_confirm_can_be_retried_if_the_edit_failed(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 2")
+    tg.request.fail["editMessageText"] = (400, {"description": "Bad Request: oops"})
+    assert "Tap Confirm again" in tg.tap(f"confirm:{project_id}:1:", 1)[0]
+    tg.request.fail.clear()
+    assert "Final groups" in tg.tap(f"confirm:{project_id}:1:", 1)[1][0].text
+
+
+def test_long_results_update_every_message(tg):
+    tg.join()
+    for user_id in range(100):
+        tg.tap("join", 1000 + user_id, name="N" * 60)
+    tg.command("/newproject Topic")
+    calls = tg.message(
+        text="/spin 5", entities=[{"type": "bot_command", "offset": 0, "length": 5}]
+    )
+    sent = [c for c in calls if c.method == "sendMessage"]
+    assert len(sent) == 2
+    assert not hasattr(sent[0], "reply_markup")
+    confirm, again = sent[1].reply_markup["inline_keyboard"][0]
+    assert all(len(b["callback_data"].encode()) <= 64 for b in (confirm, again))
+
+    first_id = int(again["callback_data"].split(":")[3])
+    _, edits = tg.tap(again["callback_data"], 1, message_id=first_id + 1)
+    assert [e.message_id for e in edits] == [first_id, first_id + 1]
+    data = edits[1].reply_markup["inline_keyboard"][0][0]["callback_data"]
+    _, edits = tg.tap(data, 1, message_id=first_id + 1)
+    assert "Final groups" in edits[0].text and len(edits) == 2
+    assert not any(hasattr(e, "reply_markup") for e in edits)
+
+
+def test_unexpected_errors_still_answer_the_tap(tg):
+    assert "Something went wrong" in tg.tap("unknown", 1)[0]
