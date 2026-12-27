@@ -1,5 +1,6 @@
 """Telegram handlers and startup for Group Spinner."""
 
+import asyncio
 import logging
 import os
 import sys
@@ -7,9 +8,10 @@ from functools import wraps
 from html import escape
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from telegram import ChatMember, InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import InvalidToken, TelegramError
+from telegram.error import InvalidToken, NetworkError, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -19,6 +21,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 
 import db
 from groups import check_size, make_groups, parse_size
@@ -588,10 +591,36 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     log.error("Error while handling an update", exc_info=context.error)
 
 
+class RetryingRequest(HTTPXRequest):
+    """Try again when a connection to Telegram can't be opened.
+
+    Telegram never received such a request, so retrying cannot repeat an action.
+    Other failures, such as a lost reply, are not retried for that reason.
+    """
+
+    ATTEMPTS = 3
+    WAIT_SECONDS = 1
+
+    async def do_request(self, *args, **kwargs) -> tuple[int, bytes]:
+        for attempt in range(1, self.ATTEMPTS + 1):
+            try:
+                return await super().do_request(*args, **kwargs)
+            except NetworkError as error:
+                never_sent = isinstance(
+                    error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)
+                )
+                if not never_sent or attempt == self.ATTEMPTS:
+                    raise
+                log.info("Could not connect to Telegram; trying again")
+                await asyncio.sleep(self.WAIT_SECONDS)
+
+
 def build_app(token: str, conn, request=None) -> Application:
     builder = Application.builder().token(token)
     if request is not None:  # Tests replace the network layer here.
         builder = builder.request(request).get_updates_request(request)
+    else:  # Polling for updates already has its own retries.
+        builder = builder.request(RetryingRequest(connection_pool_size=256))
     app = builder.build()
     app.bot_data["db"] = conn
 

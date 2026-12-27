@@ -1,6 +1,9 @@
+import asyncio
 import logging
 
+import httpx
 import pytest
+from telegram.error import NetworkError
 
 import bot
 import db
@@ -444,3 +447,44 @@ def test_becoming_a_supergroup_keeps_the_class_and_project(tg):
     tg.message(1, chat=new_chat, migrate_from_chat_id=CHAT)
     assert db.current_project(tg.conn, new_chat)["id"] == project_id
     assert "5 students in 3 groups" in tg.command("/spin 2", chat=new_chat)
+
+
+# --- Connection problems ---
+
+
+@pytest.mark.parametrize(
+    "error, failures, attempts, works",
+    [
+        (httpx.ConnectError, 2, 3, True),
+        (httpx.ConnectTimeout, 1, 2, True),
+        (httpx.ConnectError, 9, 3, False),
+        (httpx.ReadTimeout, 1, 1, False),  # Telegram may have received this one.
+        (httpx.ReadError, 1, 1, False),
+    ],
+)
+def test_only_failed_connections_are_retried(monkeypatch, error, failures, attempts, works):
+    calls = []
+
+    async def send(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) <= failures:
+            raise error("failed")
+        return httpx.Response(200, content=b"{}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", send)
+    monkeypatch.setattr(bot.RetryingRequest, "WAIT_SECONDS", 0)
+
+    async def run():
+        request = bot.RetryingRequest()
+        await request.initialize()
+        try:
+            return await request.do_request("https://example.invalid", "POST")
+        finally:
+            await request.shutdown()
+
+    if works:
+        assert asyncio.run(run()) == (200, b"{}")
+    else:
+        with pytest.raises(NetworkError):
+            asyncio.run(run())
+    assert len(calls) == attempts
