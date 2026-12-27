@@ -424,3 +424,10 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+## Group Spinner
+.env
+*.db
+.venv/
+__pycache__/
+.pytest_cache/
