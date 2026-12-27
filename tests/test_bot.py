@@ -4,7 +4,7 @@ import pytest
 
 import bot
 import db
-from conftest import CHAT
+from conftest import CHAT, user
 
 
 def test_help_works_in_private_and_group(tg):
@@ -365,3 +365,82 @@ def test_long_results_update_every_message(tg):
 
 def test_unexpected_errors_still_answer_the_tap(tg):
     assert "Something went wrong" in tg.tap("unknown", 1)[0]
+
+
+# --- Automatic class list updates ---
+
+
+def member_change(tg, person, old, new):
+    def member(status):
+        extra = {"until_date": 0} if status == "kicked" else {}
+        if status in ("restricted_in", "restricted_out"):
+            flags = ("can_send_messages can_send_audios can_send_documents can_send_photos "
+                     "can_send_videos can_send_video_notes can_send_voice_notes can_send_polls "
+                     "can_send_other_messages can_add_web_page_previews can_change_info "
+                     "can_invite_users can_pin_messages can_manage_topics can_edit_tag "
+                     "can_react_to_messages").split()
+            extra = {"until_date": 0, "is_member": status == "restricted_in",
+                     **dict.fromkeys(flags, False)}
+            status = "restricted"
+        return {"status": status, "user": person, **extra}
+
+    tg.update(chat_member={
+        "chat": {"id": CHAT, "type": "supergroup"}, "from": user(1), "date": 0,
+        "old_chat_member": member(old), "new_chat_member": member(new),
+    })
+
+
+def active_ids(tg):
+    return [s["user_id"] for s in db.active_students(tg.conn, CHAT)]
+
+
+def test_new_people_are_added_once_through_both_updates(tg):
+    tg.join(11)
+    tg.message(20, new_chat_members=[user(20), user(21), user(99, is_bot=True)])
+    member_change(tg, user(20), "left", "member")
+    member_change(tg, user(98, is_bot=True), "left", "member")
+    assert active_ids(tg) == [11, 20, 21]
+
+
+def test_people_who_leave_are_deactivated_through_either_update(tg):
+    tg.join(11, 12, 13, 14)
+    tg.message(11, left_chat_member=user(11))
+    member_change(tg, user(11), "member", "left")
+    member_change(tg, user(12), "member", "kicked")
+    member_change(tg, user(13), "restricted_in", "restricted_out")
+    assert active_ids(tg) == [14]
+    member_change(tg, user(11), "left", "member")
+    assert "1. Student 11" in tg.command("/students")
+
+
+def test_other_member_changes_do_not_bring_back_a_removed_student(tg):
+    tg.join(11, 12)
+    tg.command("/remove 1")
+    member_change(tg, user(11), "member", "restricted_in")
+    assert active_ids(tg) == [12]
+
+
+def test_nothing_is_saved_in_groups_without_a_class(tg):
+    tg.message(20, new_chat_members=[user(20)])
+    tg.message(20, left_chat_member=user(20))
+    member_change(tg, user(20), "left", "member")
+    assert not db.class_exists(tg.conn, CHAT)
+    assert active_ids(tg) == []
+
+
+def test_locked_groups_stay_when_a_student_leaves(tg):
+    project_id = start(tg, 5)
+    tg.command("/spin 2")
+    tg.tap(f"confirm:{project_id}:1:", 1)
+    groups = db.get_groups(tg.conn, project_id)
+    tg.message(11, left_chat_member=user(11))
+    assert db.get_groups(tg.conn, project_id) == groups
+
+
+def test_becoming_a_supergroup_keeps_the_class_and_project(tg):
+    project_id = start(tg, 5)
+    new_chat = -1001234
+    tg.message(1, migrate_to_chat_id=new_chat)
+    tg.message(1, chat=new_chat, migrate_from_chat_id=CHAT)
+    assert db.current_project(tg.conn, new_chat)["id"] == project_id
+    assert "5 students in 3 groups" in tg.command("/spin 2", chat=new_chat)
