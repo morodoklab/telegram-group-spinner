@@ -26,10 +26,12 @@ log = logging.getLogger("group_spinner")
 BASE_DIR = Path(__file__).resolve().parent
 MESSAGE_LIMIT = 4096
 POPUP_LIMIT = 200
+TOPIC_LIMIT = 200
 
 ADMINS_ONLY = "Only group admins can do this."
 ADMIN_CHECK_FAILED = "I couldn't check who the group admins are. Please try again."
 NO_CLASS = "Set up the class first with /setupclass."
+NO_PROJECT = "There's no open project. Start one with /newproject."
 HELP = """I split a class into random, even project groups.
 
 Once per class
@@ -194,6 +196,22 @@ def change_report(sections: list[tuple[str, list]], missing: list[str]) -> str:
     return "\n\n".join(blocks)
 
 
+# --- Projects ---
+
+
+def project_message(conn, project) -> tuple[str, InlineKeyboardMarkup]:
+    count = len(db.participants(conn, project["id"]))
+    text = (
+        f"<b>New project: {escape(project['topic'])}</b>\n"
+        f"{count} taking part\n\n"
+        "Everyone in the class is included. Not taking part? Tap the button. "
+        "Tap it again to come back."
+    )
+    return text, InlineKeyboardMarkup(
+        [[button("Skip this project", f"skip:{project['id']}")]]
+    )
+
+
 # --- Commands ---
 
 
@@ -224,7 +242,11 @@ async def students_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await reply(update, context, "Nobody has joined the class yet.")
         return
     lines = [f"<b>Class list</b> ({len(students)})"]
-    lines += [student_line(student) for student in students]
+    project = db.current_project(conn, chat_id)
+    skipped = db.skipped_ids(conn, project["id"]) if project else set()
+    for student in students:
+        mark = " (skipping this project)" if student["user_id"] in skipped else ""
+        lines.append(student_line(student) + mark)
     await reply(update, context, "\n".join(lines))
 
 
@@ -241,6 +263,60 @@ async def remove_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     for student in found:
         db.deactivate_student(conn, chat_id, student["user_id"])
     await reply(update, context, change_report([("Removed from the class", found)], missing))
+
+
+@admin_command
+async def new_project(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    if not db.class_exists(conn, chat_id):
+        await reply(update, context, NO_CLASS)
+        return
+    topic = " ".join(context.args)
+    if not topic:
+        await reply(
+            update, context, "Please add a topic, for example /newproject Mobile App Design."
+        )
+        return
+    if len(topic) > TOPIC_LIMIT:
+        await reply(update, context, f"Please keep the topic under {TOPIC_LIMIT} characters.")
+        return
+    project_id, replaced = db.create_project(conn, chat_id, topic)
+    text, markup = project_message(conn, db.get_project(conn, chat_id, project_id))
+    if replaced:
+        text += "\n\nThis replaced the old project, which is now cancelled."
+    await reply(update, context, text, markup)
+
+
+async def change_skips(update: Update, context, skip: bool) -> None:
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    project = db.current_project(conn, chat_id)
+    if project is None:
+        await reply(update, context, NO_PROJECT)
+        return
+    found, missing = find_students(conn, chat_id, context.args)
+    if not found and not missing:
+        example = "/skip 4 7" if skip else "/unskip 4 7"
+        await reply(update, context, f"Please add student numbers, for example {example}.")
+        return
+    changed, unchanged = [], []
+    for student in found:
+        did_change = db.set_skip(conn, project["id"], student["user_id"], skip)
+        (changed if did_change else unchanged).append(student)
+    sections = [
+        ("Skipping this project" if skip else "Back in this project", changed),
+        ("Already skipping" if skip else "Already taking part", unchanged),
+    ]
+    await reply(update, context, change_report(sections, missing))
+
+
+@admin_command
+async def skip_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await change_skips(update, context, skip=True)
+
+
+@admin_command
+async def unskip_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await change_skips(update, context, skip=False)
 
 
 # --- Buttons ---
@@ -275,8 +351,29 @@ async def on_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await edit(context.bot, chat_id, query.message.message_id, text, JOIN_BUTTON)
 
 
+async def on_skip(update: Update, context: ContextTypes.DEFAULT_TYPE, project_id: str) -> None:
+    query = update.callback_query
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    project = db.get_project(conn, chat_id, int(project_id))
+    if project is None or project["status"] not in ("open", "draft"):
+        await answer(query, "This project is closed.", alert=True)
+        return
+    student = db.get_student(conn, chat_id, query.from_user.id)
+    if student is None or not student["active"]:
+        await answer(query, "You're not in the class list. Tap Join class first.", alert=True)
+        return
+    if db.set_skip(conn, project["id"], student["user_id"], True):
+        await answer(query, "You're skipping this project. Tap again to come back.")
+    else:
+        db.set_skip(conn, project["id"], student["user_id"], False)
+        await answer(query, "You're back in this project.")
+    text, markup = project_message(conn, project)
+    await edit(context.bot, chat_id, query.message.message_id, text, markup)
+
+
 BUTTONS = {
     "join": on_join,
+    "skip": on_skip,
 }
 
 
@@ -305,6 +402,9 @@ def build_app(token: str, conn, request=None) -> Application:
         "setupclass": setup_class,
         "students": students_command,
         "remove": remove_command,
+        "newproject": new_project,
+        "skip": skip_command,
+        "unskip": unskip_command,
     }.items():
         app.add_handler(CommandHandler(name, handler, in_group))
     app.add_handler(CallbackQueryHandler(on_button))

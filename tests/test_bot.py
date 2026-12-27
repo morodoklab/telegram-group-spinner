@@ -3,6 +3,7 @@ import logging
 import pytest
 
 import bot
+import db
 from conftest import CHAT
 
 
@@ -113,12 +114,80 @@ def test_long_class_list_is_split(tg):
     assert "\n".join(parts).count("N" * 60) == 100
 
 
-ADMIN_COMMANDS = ["/setupclass", "/students", "/remove 1"]
+ADMIN_COMMANDS = ["/setupclass", "/students", "/remove 1", "/newproject X", "/skip 1", "/unskip 1"]
 
 
 @pytest.mark.parametrize("command", ADMIN_COMMANDS)
 def test_non_admins_cannot_use_admin_commands(tg, command):
     tg.join(11, 12, 13)
+    tg.command("/newproject Topic")
     before = list(tg.conn.iterdump())
     assert tg.command(command, sender=11) == bot.ADMINS_ONLY
     assert list(tg.conn.iterdump()) == before
+
+
+# --- Projects ---
+
+
+def current_id(tg):
+    return db.current_project(tg.conn, CHAT)["id"]
+
+
+def test_newproject_checks(tg):
+    assert tg.command("/newproject Topic") == bot.NO_CLASS
+    tg.join(11)
+    assert tg.command("/newproject").startswith("Please add a topic")
+    assert "under 200" in tg.command("/newproject " + "x" * 201)
+    assert db.current_project(tg.conn, CHAT) is None
+
+
+def test_students_who_joined_once_are_in_every_project(tg):
+    tg.join(11, 12, 13)
+    text = tg.command("/newproject A & B")
+    assert "A &amp; B" in text and "3 taking part" in text and "replaced" not in text
+    tg.tap(f"skip:{current_id(tg)}", 11)
+    for topic in ("Second", "Third"):
+        text = tg.command(f"/newproject {topic}")
+        assert "3 taking part" in text and "replaced" in text
+
+
+def test_skip_button_toggles(tg):
+    tg.join(11, 12, 13)
+    tg.command("/newproject Topic")
+    data = f"skip:{current_id(tg)}"
+    popup, edits = tg.tap(data, 11)
+    assert "You're skipping" in popup and "2 taking part" in edits[0].text
+    assert "1. Student 11 (skipping this project)" in tg.command("/students")
+    popup, edits = tg.tap(data, 11)
+    assert "You're back" in popup and "3 taking part" in edits[0].text
+
+
+def test_skip_button_refuses_outsiders_and_closed_projects(tg):
+    tg.join(11, 12, 13)
+    tg.command("/newproject Topic")
+    data = f"skip:{current_id(tg)}"
+    assert tg.tap(data, 77)[0] == "You're not in the class list. Tap Join class first."
+    tg.command("/remove 1")
+    assert tg.tap(data, 11)[0] == "You're not in the class list. Tap Join class first."
+    tg.command("/newproject Another")
+    assert tg.tap(data, 12)[0] == "This project is closed."
+
+
+def test_skip_and_unskip_commands(tg):
+    tg.join(11, 12, 13)
+    assert tg.command("/skip 1") == bot.NO_PROJECT
+    tg.command("/newproject Topic")
+    assert "for example /skip 4 7" in tg.command("/skip")
+    assert "for example /unskip 4 7" in tg.command("/unskip")
+    text = tg.command("/skip 1, 2 9")
+    assert "Student 11" in text and "Student 12" in text and "Not found: 9" in text
+    assert "Already skipping" in tg.command("/skip 1")
+    assert "Back in this project" in tg.command("/unskip 1")
+    assert [s["user_id"] for s in db.participants(tg.conn, current_id(tg))] == [11, 13]
+
+
+def test_tapping_a_button_refreshes_the_name(tg):
+    tg.join(11)
+    tg.command("/newproject Topic")
+    tg.tap(f"skip:{current_id(tg)}", 11, name="New Name")
+    assert "1. New Name" in tg.command("/students")
