@@ -48,8 +48,9 @@ Only admins can leave someone out, with /skip.
 Random exercises
 1. An admin sends /exercise Present chapter 3 to give one exercise to a random student.
 2. Or /exercise 1-10 gives Exercise 1 to Exercise 10 to different students.
-3. /exercise status shows who has been picked this round. \
+3. /exercise status shows who has been picked. \
 A title cannot be just the word status.
+4. /newsession starts over: everyone can be picked again.
 
 Other admin commands
 /students - show the class list and student numbers
@@ -175,6 +176,16 @@ async def spin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
     project = db.get_project(conn, chat_id, project["id"])
     await show_groups(update, context, project, old_ids=[])
+
+
+@admin_command
+async def new_session(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    conn, chat_id = context.bot_data["db"], update.effective_chat.id
+    if not db.class_exists(conn, chat_id):
+        await reply(update, context, NO_CLASS)
+        return
+    db.clear_exercise_picks(conn, chat_id)
+    await reply(update, context, "New session started. Everyone is eligible again.")
 
 
 @admin_command

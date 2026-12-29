@@ -77,10 +77,7 @@ def status_text(conn, chat_id: int) -> str:
         return NO_STUDENTS
     round_no = db.exercise_round(conn, chat_id)
     if round_no == 0:
-        return (
-            "<b>Exercise status</b>\n"
-            f"No exercises assigned yet. {len(active)} students in the class."
-        )
+        return f"No exercises assigned yet. {len(active)} students in the class."
     by_id = {student["user_id"]: student for student in active}
     picked = [
         (by_id[row["user_id"]], row["title"])
@@ -89,19 +86,16 @@ def status_text(conn, chat_id: int) -> str:
     ]
     picked_ids = {student["user_id"] for student, _ in picked}
     remaining = [student for student in active if student["user_id"] not in picked_ids]
-    lines = [f"Exercise round {round_no}: {len(picked)} of {len(active)} picked"]
+    lines = [f"{len(picked)} of {len(active)} picked"]
     if picked:
         lines.append("")
         lines.append("Picked:")
         lines += [
-            f"{student['student_no']}. {escape(student['name'])}: {escape(title)}"
+            f"- <b>{escape(student['name'])}</b>: {escape(title)}"
             for student, title in picked
         ]
     if remaining:
         lines.append("")
         lines.append("Not picked yet:")
-        lines += [
-            f"{student['student_no']}. {escape(student['name'])}"
-            for student in remaining
-        ]
+        lines += [f"- <b>{escape(student['name'])}</b>" for student in remaining]
     return "\n".join(lines)

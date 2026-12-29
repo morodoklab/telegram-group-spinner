@@ -33,6 +33,7 @@ from group_spinner.handlers.commands import (
     exercise_command,
     help_command,
     new_project,
+    new_session,
     private_command,
     remove_command,
     setup_class,
@@ -67,6 +68,7 @@ ADMIN_COMMANDS = [
     ("unskip", "Put students back: /unskip 4 7"),
     ("spin", "Make groups: /spin 5"),
     ("exercise", "Give exercises: /exercise Title, /exercise 1-10 or /exercise status"),
+    ("newsession", "Start a new exercise session"),
     ("help", "Show the instructions"),
 ]
 
@@ -144,6 +146,7 @@ def build_app(token: str, conn, request=None) -> Application:
         "unskip": unskip_command,
         "spin": spin_command,
         "exercise": exercise_command,
+        "newsession": new_session,
     }.items():
         app.add_handler(CommandHandler(name, handler, in_group))
     app.add_handler(CallbackQueryHandler(on_button))

@@ -197,7 +197,7 @@ def test_removed_and_left_students_are_not_picked(tg):
 def test_status_before_any_pick(tg):
     tg.join(11, 12, 13)
     assert tg.command("/exercise status") == (
-        "<b>Exercise status</b>\nNo exercises assigned yet. 3 students in the class."
+        "No exercises assigned yet. 3 students in the class."
     )
 
 
@@ -207,19 +207,17 @@ def test_status_lists_picked_students_and_titles(tg):
     text = tg.command("/exercise status")
     rows = db.exercise_picks(tg.conn, CHAT, 1)
     lines = text.splitlines()
-    assert lines[0] == "Exercise round 1: 2 of 5 picked"
+    assert lines[0] == "2 of 5 picked"
     assert lines[1] == ""
     assert lines[2] == "Picked:"
     expected = [
-        f"{db.get_student(tg.conn, CHAT, row['user_id'])['student_no']}. "
-        f"Student {row['user_id']}: {row['title']}"
-        for row in rows
+        f"- <b>Student {row['user_id']}</b>: {row['title']}" for row in rows
     ]
     assert lines[3:3 + len(expected)] == expected
     picked_ids = {row["user_id"] for row in rows}
     left_start = lines.index("Not picked yet:")
     assert lines[left_start + 1:] == [
-        f"{student['student_no']}. Student {student['user_id']}"
+        f"- <b>Student {student['user_id']}</b>"
         for student in db.active_students(tg.conn, CHAT)
         if student["user_id"] not in picked_ids
     ]
@@ -244,18 +242,43 @@ def test_status_excludes_a_picked_student_who_leaves(tg):
     tg.command(f"/remove {student_no}")
 
     text = tg.command("/exercise status")
-    assert "Exercise round 1: 1 of 2 picked" in text
+    assert "1 of 2 picked" in text
     picked_section, left_section = text.split("Not picked yet:")
     assert f"Student {gone}" not in text
-    assert f"Student {kept}: Exercise 2" in picked_section
+    assert f"<b>Student {kept}</b>: Exercise 2" in picked_section
     assert "Exercise 1" not in text
     assert f"Student {kept}" not in left_section
 
     tg.tap("join", gone)
     text = tg.command("/exercise status")
-    assert "Exercise round 1: 2 of 3 picked" in text
-    assert f"Student {gone}: Exercise 1" in text
+    assert "2 of 3 picked" in text
+    assert f"<b>Student {gone}</b>: Exercise 1" in text
     assert "Not picked yet:" in text
+
+
+def test_newsession_requires_a_group_and_a_class(tg):
+    assert tg.command("/newsession", chat=50) == "This command only works in a group."
+    assert tg.command("/newsession") == NO_CLASS
+
+
+def test_newsession_clears_picks_and_keeps_the_project(tg):
+    tg.join(11, 12, 13)
+    tg.command("/newproject Topic")
+    project_id = db.current_project(tg.conn, CHAT)["id"]
+    tg.command("/exercise 1-3")
+    assert db.exercise_round(tg.conn, CHAT) == 1
+
+    assert tg.command("/newsession") == "New session started. Everyone is eligible again."
+    assert db.exercise_round(tg.conn, CHAT) == 0
+    assert db.exercise_picks(tg.conn, CHAT, 1) == []
+    assert db.current_project(tg.conn, CHAT)["id"] == project_id
+    assert tg.command("/exercise status") == (
+        "No exercises assigned yet. 3 students in the class."
+    )
+
+    text = tg.command("/exercise 1-3")
+    assert set(ids_in(text)) == {"11", "12", "13"}
+    assert db.exercise_round(tg.conn, CHAT) == 1
 
 
 def test_picks_survive_reopening_and_chat_id_change(tmp_path):

@@ -297,6 +297,12 @@ def save_exercise_picks(conn, chat_id: int, picks: list[tuple[int, int, str]]) -
     return pick_ids
 
 
+def clear_exercise_picks(conn, chat_id: int) -> None:
+    """Delete every exercise pick for the chat, starting a new session."""
+    with conn:
+        conn.execute("DELETE FROM exercise_picks WHERE chat_id = ?", (chat_id,))
+
+
 def delete_exercise_picks(conn, pick_ids: list[int]) -> None:
     """Remove exercise picks that could not be announced."""
     if not pick_ids:
