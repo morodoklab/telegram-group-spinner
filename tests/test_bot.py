@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 
 import httpx
@@ -6,8 +7,13 @@ import pytest
 from telegram.error import NetworkError
 
 import bot
-import db
 from conftest import CHAT, user
+from group_spinner import db
+from group_spinner.auth import ADMIN_CHECK_FAILED, ADMINS_ONLY
+from group_spinner.class_list import NO_CLASS
+from group_spinner.handlers.callbacks import OLD_MESSAGE, SKIP_REMOVED
+from group_spinner.projects import NO_PROJECT
+from group_spinner.ui import split_text
 
 
 def test_help_works_in_private_and_group(tg):
@@ -21,14 +27,41 @@ def test_other_commands_in_private_say_group_only(tg):
 
 def test_anonymous_admin_is_an_admin(tg):
     group = {"id": CHAT, "type": "supergroup"}
-    assert tg.command("/setupclass", sender=1087968824, sender_chat=group) != bot.ADMINS_ONLY
+    assert tg.command("/setupclass", sender=1087968824, sender_chat=group) != ADMINS_ONLY
     channel = {"id": -555, "type": "channel"}
-    assert tg.command("/setupclass", sender=136817688, sender_chat=channel) == bot.ADMINS_ONLY
+    assert tg.command("/setupclass", sender=136817688, sender_chat=channel) == ADMINS_ONLY
+
+
+def test_command_menu_shows_admin_commands_to_admins(tg):
+    tg.loop.run_until_complete(bot.set_commands(tg.app))
+    menus = {}
+    for call in tg.request.calls:
+        if call.method == "setMyCommands":
+            scope = call.scope
+            commands = call.commands
+            if isinstance(scope, str):
+                scope = json.loads(scope)
+            if isinstance(commands, str):
+                commands = json.loads(commands)
+            menus[scope["type"]] = [item["command"] for item in commands]
+    assert menus["default"] == ["help", "start"]
+    assert menus["all_group_chats"] == ["help", "start"]
+    assert menus["all_chat_administrators"] == [
+        "setupclass",
+        "students",
+        "remove",
+        "newproject",
+        "skip",
+        "unskip",
+        "spin",
+        "exercise",
+        "help",
+    ]
 
 
 def test_failed_admin_check_does_not_run_the_command(tg):
     tg.request.fail["getChatAdministrators"] = (400, {"description": "Bad Request: oops"})
-    assert tg.command("/setupclass") == bot.ADMIN_CHECK_FAILED
+    assert tg.command("/setupclass") == ADMIN_CHECK_FAILED
 
 
 def test_edited_command_is_not_run_again(tg):
@@ -37,10 +70,18 @@ def test_edited_command_is_not_run_again(tg):
 
 def test_split_text_keeps_every_line():
     text = "\n".join(f"line {i} \U0001f600" for i in range(1000))
-    parts = bot.split_text(text)
+    parts = split_text(text)
     assert len(parts) > 1
     assert "\n".join(parts) == text
     assert all(len(p.encode("utf-16-le")) // 2 <= 4096 for p in parts)
+
+
+def test_split_text_cuts_a_line_longer_than_the_limit():
+    for text in ("x" * 5000, "\U0001f600" * 3000):
+        parts = split_text(text)
+        assert len(parts) > 1
+        assert "".join(parts) == text
+        assert all(len(p.encode("utf-16-le")) // 2 <= 4096 for p in parts)
 
 
 def test_missing_token_exits_with_a_clear_message(monkeypatch):
@@ -93,8 +134,8 @@ def test_students_lists_escaped_names(tg):
 
 
 def test_remove_reports_changes_and_missing_numbers(tg):
-    assert tg.command("/remove 1") == bot.NO_CLASS
-    assert tg.command("/students") == bot.NO_CLASS
+    assert tg.command("/remove 1") == NO_CLASS
+    assert tg.command("/students") == NO_CLASS
     tg.join(11, 12, 13)
     assert "for example /remove 12" in tg.command("/remove")
     text = tg.command("/remove 2 99 abc")
@@ -117,7 +158,10 @@ def test_long_class_list_is_split(tg):
     assert "\n".join(parts).count("N" * 60) == 100
 
 
-ADMIN_COMMANDS = ["/setupclass", "/students", "/remove 1", "/newproject X", "/skip 1", "/unskip 1", "/spin 2"]
+ADMIN_COMMANDS = [
+    "/setupclass", "/students", "/remove 1", "/newproject X",
+    "/skip 1", "/unskip 1", "/spin 2", "/exercise 1",
+]
 
 
 @pytest.mark.parametrize("command", ADMIN_COMMANDS)
@@ -125,7 +169,7 @@ def test_non_admins_cannot_use_admin_commands(tg, command):
     tg.join(11, 12, 13)
     tg.command("/newproject Topic")
     before = list(tg.conn.iterdump())
-    assert tg.command(command, sender=11) == bot.ADMINS_ONLY
+    assert tg.command(command, sender=11) == ADMINS_ONLY
     assert list(tg.conn.iterdump()) == before
 
 
@@ -137,10 +181,10 @@ def current_id(tg):
 
 
 def test_newproject_checks(tg):
-    assert tg.command("/newproject Topic") == bot.NO_CLASS
+    assert tg.command("/newproject Topic") == NO_CLASS
     tg.join(11)
     assert tg.command("/newproject").startswith("Please add a topic")
-    assert "under 200" in tg.command("/newproject " + "x" * 201)
+    assert "200 characters or fewer" in tg.command("/newproject " + "x" * 201)
     assert db.current_project(tg.conn, CHAT) is None
 
 
@@ -164,13 +208,13 @@ def test_students_cannot_skip_a_project_themselves(tg):
 
     # The button on a message from an earlier version changes nothing.
     before = list(tg.conn.iterdump())
-    assert tg.tap(f"skip:{current_id(tg)}", 11) == (bot.SKIP_REMOVED, [])
+    assert tg.tap(f"skip:{current_id(tg)}", 11) == (SKIP_REMOVED, [])
     assert list(tg.conn.iterdump()) == before
 
 
 def test_skip_and_unskip_commands(tg):
     tg.join(11, 12, 13)
-    assert tg.command("/skip 1") == bot.NO_PROJECT
+    assert tg.command("/skip 1") == NO_PROJECT
     tg.command("/newproject Topic")
     assert "for example /skip 4 7" in tg.command("/skip")
     assert "for example /unskip 4 7" in tg.command("/unskip")
@@ -218,7 +262,7 @@ def test_spin_checks(tg, count, command, expected):
 
 
 def test_spin_without_a_project(tg):
-    assert tg.command("/spin") == bot.NO_PROJECT
+    assert tg.command("/spin") == NO_PROJECT
 
 
 def test_spin_posts_a_draft_without_skipped_or_removed_students(tg):
@@ -267,8 +311,8 @@ def test_spin_again_then_confirm(tg):
     assert not hasattr(edits[0], "reply_markup")
 
     # Nothing can change locked groups.
-    assert tg.tap(labels[1], 1)[0] == bot.OLD_MESSAGE
-    assert tg.command("/spin 2") == bot.NO_PROJECT
+    assert tg.tap(labels[1], 1)[0] == OLD_MESSAGE
+    assert tg.command("/spin 2") == NO_PROJECT
     tg.command("/remove 1")
     tg.tap(labels[0], 1)
     assert db.get_groups(tg.conn, project_id) == groups
@@ -281,11 +325,11 @@ def test_old_buttons_do_nothing(tg):
     before = list(tg.conn.iterdump())
     for action in ("confirm", "again"):
         popup, edits = tg.tap(f"{action}:{project_id}:1:", 1)
-        assert popup == bot.OLD_MESSAGE and not edits
+        assert popup == OLD_MESSAGE and not edits
     assert list(tg.conn.iterdump()) == before
 
     tg.command("/newproject Another")
-    assert tg.tap(f"confirm:{project_id}:2:", 1)[0] == bot.OLD_MESSAGE
+    assert tg.tap(f"confirm:{project_id}:2:", 1)[0] == OLD_MESSAGE
     assert status(tg, project_id) == "cancelled"
 
 
@@ -294,7 +338,7 @@ def test_non_admins_cannot_use_admin_buttons(tg):
     tg.command("/spin 2")
     before = list(tg.conn.iterdump())
     for action in ("confirm", "again"):
-        assert tg.tap(f"{action}:{project_id}:1:", 11) == (bot.ADMINS_ONLY, [])
+        assert tg.tap(f"{action}:{project_id}:1:", 11) == (ADMINS_ONLY, [])
     assert list(tg.conn.iterdump()) == before
 
 
@@ -360,6 +404,32 @@ def test_long_results_update_every_message(tg):
 
 def test_unexpected_errors_still_answer_the_tap(tg):
     assert "Something went wrong" in tg.tap("unknown", 1)[0]
+
+
+def test_failed_long_spin_removes_the_partial_result(tg, monkeypatch):
+    tg.join()
+    for user_id in range(100):
+        tg.tap("join", 1000 + user_id, name="N" * 60)
+    tg.command("/newproject Topic")
+    bot_class = type(tg.app.bot)
+    original = bot_class.send_message
+    attempts = []
+    first_ids = []
+
+    async def flaky(bot, *args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 2:
+            raise NetworkError("connection lost")
+        message = await original(bot, *args, **kwargs)
+        first_ids.append(message.message_id)
+        return message
+
+    monkeypatch.setattr(bot_class, "send_message", flaky)
+    entity = {"type": "bot_command", "offset": 0, "length": 5}
+    calls = tg.message(text="/spin 5", entities=[entity])
+    assert len(attempts) == 2
+    deleted = [c for c in calls if c.method == "deleteMessage"]
+    assert [c.message_id for c in deleted] == first_ids
 
 
 # --- Automatic class list updates ---

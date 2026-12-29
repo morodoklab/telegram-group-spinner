@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-import db
+from group_spinner import db
 
 CHAT = -100
 

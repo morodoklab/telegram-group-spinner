@@ -42,6 +42,17 @@ CREATE TABLE IF NOT EXISTS assignments (
     group_no INTEGER NOT NULL,
     PRIMARY KEY (project_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS exercise_picks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL REFERENCES classes (chat_id) ON UPDATE CASCADE,
+    round_no INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    picked_at TEXT NOT NULL,
+    UNIQUE (chat_id, round_no, user_id)
+);
+CREATE INDEX IF NOT EXISTS exercise_picks_by_chat
+    ON exercise_picks (chat_id, round_no, id);
 """
 
 
@@ -241,3 +252,56 @@ def lock_project(conn, project_id: int) -> bool:
             (project_id,),
         )
     return True
+
+
+# --- Exercises ---
+
+
+def exercise_round(conn, chat_id: int) -> int:
+    """Return the chat's current exercise round, or 0 if there are no picks yet."""
+    row = conn.execute(
+        "SELECT MAX(round_no) AS round_no FROM exercise_picks WHERE chat_id = ?",
+        (chat_id,),
+    ).fetchone()
+    return row["round_no"] or 0
+
+
+def exercise_picks(conn, chat_id: int, round_no: int) -> list:
+    return conn.execute(
+        "SELECT * FROM exercise_picks WHERE chat_id = ? AND round_no = ? ORDER BY id",
+        (chat_id, round_no),
+    ).fetchall()
+
+
+def last_exercise_pick(conn, chat_id: int) -> int | None:
+    """Return the user ID of the chat's most recent exercise pick, or None."""
+    row = conn.execute(
+        "SELECT user_id FROM exercise_picks WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+        (chat_id,),
+    ).fetchone()
+    return row["user_id"] if row else None
+
+
+def save_exercise_picks(conn, chat_id: int, picks: list[tuple[int, int, str]]) -> list[int]:
+    """Save (round_no, user_id, title) picks in one transaction. Return their row IDs."""
+    now = _now()
+    pick_ids = []
+    with conn:
+        for round_no, user_id, title in picks:
+            cursor = conn.execute(
+                """INSERT INTO exercise_picks (chat_id, round_no, user_id, title, picked_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (chat_id, round_no, user_id, title, now),
+            )
+            pick_ids.append(cursor.lastrowid)
+    return pick_ids
+
+
+def delete_exercise_picks(conn, pick_ids: list[int]) -> None:
+    """Remove exercise picks that could not be announced."""
+    if not pick_ids:
+        return
+    with conn:
+        conn.executemany(
+            "DELETE FROM exercise_picks WHERE id = ?", [(pick_id,) for pick_id in pick_ids]
+        )

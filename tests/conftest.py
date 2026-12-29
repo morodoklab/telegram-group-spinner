@@ -10,7 +10,7 @@ from telegram import Update
 from telegram.request import BaseRequest
 
 import bot
-import db
+from group_spinner import db
 
 CHAT = -100
 TEACHER = 1

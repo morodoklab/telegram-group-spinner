@@ -1,0 +1,1 @@
+"""Group Spinner bot package."""
