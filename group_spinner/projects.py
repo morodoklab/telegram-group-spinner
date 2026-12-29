@@ -8,45 +8,52 @@ from telegram.error import TelegramError
 
 from group_spinner import db
 from group_spinner.groups import check_size, make_groups
+from group_spinner.i18n import t
 from group_spinner.ui import button, edit, split_text, thread_of
 
 log = logging.getLogger("group_spinner")
 
-NO_PROJECT = "There's no open project. Start one with /newproject."
+NO_PROJECT = t("en", "no_project")
 
 
-def project_message(conn, project) -> str:
+def project_message(conn, project, lang: str = "en") -> str:
     count = len(db.participants(conn, project["id"]))
-    return (
-        f"<b>New project: {escape(project['topic'])}</b>\n"
-        f"{count} taking part\n\n"
-        "Everyone in the class is included."
+    return t(
+        lang,
+        "new_project_message",
+        topic=escape(project["topic"]),
+        taking_part=t(lang, "taking_part", count=count),
     )
 
 
-def spin(conn, project, size: int | None) -> str | None:
+def spin(conn, project, size: int | None, lang: str = "en") -> str | None:
     """Save a new random split. Return the reason if it is not possible."""
     people = db.participants(conn, project["id"])
-    problem = check_size(size, len(people))
+    problem = check_size(size, len(people), lang)
     if problem is None:
         db.save_groups(conn, project["id"], size, make_groups(people, size))
     return problem
 
 
-def groups_text(conn, project) -> str:
+def groups_text(conn, project, lang: str = "en") -> str:
     groups = db.get_groups(conn, project["id"])
-    title = "Final groups" if project["status"] == "locked" else "Draft groups"
+    title = t(lang, "final_groups" if project["status"] == "locked" else "draft_groups")
     lines = [
-        f"<b>{title}: {escape(project['topic'])}</b>",
-        f"{sum(map(len, groups))} students in {len(groups)} groups",
+        t(lang, "groups_title", title=title, topic=escape(project["topic"])),
+        t(
+            lang,
+            "groups_summary",
+            students=sum(map(len, groups)),
+            groups=len(groups),
+        ),
     ]
     for number, names in enumerate(groups, start=1):
-        lines += ["", f"<b>Group {number}</b>"]
+        lines += ["", f"<b>{t(lang, 'group_number', number=number)}</b>"]
         lines += [f"• {escape(name)}" for name in names]
     return "\n".join(lines)
 
 
-def draft_buttons(project, earlier_ids: list[int]) -> InlineKeyboardMarkup:
+def draft_buttons(project, earlier_ids: list[int], lang: str = "en") -> InlineKeyboardMarkup:
     """Return the draft buttons.
 
     A long result takes several messages. The buttons carry the IDs of the earlier
@@ -60,21 +67,26 @@ def draft_buttons(project, earlier_ids: list[int]) -> InlineKeyboardMarkup:
         return value if len(value) <= 64 else value[: -len(ids)]
 
     return InlineKeyboardMarkup(
-        [[button("Confirm", data("confirm")), button("Spin again", data("again"))]]
+        [
+            [
+                button(t(lang, "confirm_button"), data("confirm")),
+                button(t(lang, "spin_again_button"), data("again")),
+            ]
+        ]
     )
 
 
-async def show_groups(update: Update, context, project, old_ids: list[int]) -> bool:
+async def show_groups(update: Update, context, project, old_ids: list[int], lang: str = "en") -> bool:
     """Show the groups, reusing old messages. Return False if an edit failed."""
     bot, chat_id = context.bot, update.effective_chat.id
-    parts = split_text(groups_text(context.bot_data["db"], project))
+    parts = split_text(groups_text(context.bot_data["db"], project, lang))
     ids: list[int] = []
     sent_now: list[int] = []
     complete = True
     try:
         for number, part in enumerate(parts, start=1):
             has_buttons = number == len(parts) and project["status"] == "draft"
-            markup = draft_buttons(project, ids) if has_buttons else None
+            markup = draft_buttons(project, ids, lang) if has_buttons else None
             if number <= len(old_ids):
                 message_id = old_ids[number - 1]
                 complete &= await edit(bot, chat_id, message_id, part, markup)
@@ -102,5 +114,5 @@ async def show_groups(update: Update, context, project, old_ids: list[int]) -> b
             await bot.delete_message(chat_id, message_id)
         except TelegramError as error:
             log.warning("Could not delete an old message: %s", error)
-            await edit(bot, chat_id, message_id, "(See the groups above.)")
+            await edit(bot, chat_id, message_id, t(lang, "see_groups_above"))
     return complete

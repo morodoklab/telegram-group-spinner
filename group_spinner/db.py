@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS classes (
     chat_id INTEGER PRIMARY KEY,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'km'))
 );
 CREATE TABLE IF NOT EXISTS students (
     chat_id INTEGER NOT NULL REFERENCES classes (chat_id) ON UPDATE CASCADE,
@@ -61,6 +62,13 @@ def connect(path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(classes)")}
+    if "language" not in columns:
+        with conn:
+            conn.execute(
+                "ALTER TABLE classes ADD COLUMN language TEXT NOT NULL DEFAULT 'en' "
+                "CHECK (language IN ('en', 'km'))"
+            )
     return conn
 
 
@@ -83,6 +91,21 @@ def create_class(conn, chat_id: int) -> None:
 def class_exists(conn, chat_id: int) -> bool:
     row = conn.execute("SELECT 1 FROM classes WHERE chat_id = ?", (chat_id,)).fetchone()
     return row is not None
+
+
+def get_language(conn, chat_id: int) -> str:
+    """Return the class language, or English when there is no class."""
+    row = conn.execute(
+        "SELECT language FROM classes WHERE chat_id = ?", (chat_id,)
+    ).fetchone()
+    return row["language"] if row else "en"
+
+
+def set_language(conn, chat_id: int, language: str) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE classes SET language = ? WHERE chat_id = ?", (language, chat_id)
+        )
 
 
 def change_chat_id(conn, old_id: int, new_id: int) -> bool:
