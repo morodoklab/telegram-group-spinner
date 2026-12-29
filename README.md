@@ -1,34 +1,28 @@
+<div align="center">
+
+<img src="public/group-spinner-profile.svg" alt="Group Spinner logo" width="120">
+
 # Group Spinner
 
-A Telegram bot that splits a university class into random, even project groups and shows the result to everyone in the class group chat.
+A Telegram bot that splits a university class into random project groups and assigns exercises to random students.
 
-Students join the class **once**. The bot remembers them and includes them in every project after that.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## How it works
+[Setup](#setup) · [Quick start](#quick-start) · [Commands](#commands)
 
-**Once per class**
+</div>
 
-1. A teacher sends `/setupclass`. The bot posts a **Join class** button.
-2. Each student taps **Join class** once.
+## What it is
 
-**For every project**
+Group Spinner works inside one Telegram group, which is one class. Teachers run slash commands, and students join the class with one button. A "teacher" is any admin of the Telegram group.
 
-1. A teacher sends `/newproject Mobile App Design`. Everyone in the class is included. To leave out someone who is absent, the teacher sends `/skip` with their student number. Students can't skip a project themselves.
-2. A teacher sends `/spin 5` to make groups of **up to** 5 students. Group sizes never differ by more than 1, so 23 students become 5, 5, 5, 4 and 4.
-3. **Spin again** makes a new random split. **Confirm** locks the groups.
-
-A "teacher" is any admin of the Telegram group. One Telegram group is one class.
-
-**For exercises (separate from projects)**
-
-1. A teacher sends `/exercise Present chapter 3` to give one exercise to a random student.
-2. Or a teacher sends `/exercise 1-10` to give **Exercise 1** to **Exercise 10** to different random students.
-3. No student is picked again until everyone in the class has had a turn. `/exercise status` shows who was picked and who is left. The word `status` alone is reserved and can't be used as an exercise title.
-4. A teacher sends `/newsession` to start over: everyone can be picked again.
+Students join the class once. The bot remembers them and includes them in every project after that.
 
 ## Setup
 
 You need Python 3.11 or later and a Telegram account.
+
+Get [Python](https://www.python.org/downloads/). `pip` comes with it.
 
 ### 1. Create the bot in Telegram
 
@@ -40,7 +34,7 @@ You don't need to change the bot's privacy mode.
 
 ### 2. Install
 
-```
+```sh
 git clone https://github.com/morodoklab/telegram-group-spinner.git
 cd telegram-group-spinner
 python -m venv .venv
@@ -51,15 +45,15 @@ Activate the virtual environment:
 - Windows (PowerShell): `.venv\Scripts\Activate.ps1`
 - macOS and Linux: `source .venv/bin/activate`
 
-Then install the packages:
+Then install the packages with pip:
 
-```
+```sh
 pip install -r requirements.txt
 ```
 
 ### 3. Add the token
 
-Make a copy of `.env.example` named `.env`, then put your token in it:
+Copy `.env.example` to `.env`, then put your token in it:
 
 ```
 BOT_TOKEN=paste-your-token-here
@@ -69,17 +63,35 @@ Git ignores `.env`. Never commit it or share the token.
 
 ### 4. Run
 
-```
+```sh
 python bot.py
 ```
 
-The bot works for as long as this program is running. Press `Ctrl+C` to stop it. Run only one copy at a time with the same token.
+The bot works for as long as the program is running. Press `Ctrl+C` to stop it. Run only one copy at a time with the same token.
 
-### 5. Add the bot to your class group
+### 5. Add the bot to the class group
 
 1. In the Telegram group, choose **Add members** and search for your bot's username.
-2. Recommended: make the bot an admin with every optional permission turned off. Telegram then reliably tells it when people enter or leave the group. The bot also works without admin rights, but it may miss some of those changes in large groups.
+2. Recommended: make the bot an admin with every optional permission turned off. Telegram then reliably tells it when people enter or leave the group. The bot also works without admin rights, but it may miss those changes in large groups.
 3. Send `/setupclass`.
+
+## Quick start
+
+Class and projects:
+
+1. Each student taps **Join class** on the message posted by `/setupclass`.
+2. A teacher sends `/newproject Mobile App Design`.
+3. A teacher sends `/spin 5` to make groups of up to 5 students. Group sizes never differ by more than 1, so 23 students become 5, 5, 5, 4 and 4.
+4. **Spin again** makes a new random split. **Confirm** locks the groups.
+
+Exercises:
+
+1. A teacher sends `/exercise Present chapter 3` to give one exercise to a random student.
+2. Or a teacher sends `/exercise 1-10` to give **Exercise 1** to **Exercise 10** to different random students.
+3. No student is picked again until everyone in the class has had a turn. `/exercise status` shows who was picked and who is left.
+4. A teacher sends `/newsession` to start over: everyone can be picked again.
+
+To leave out a student who is absent from a project, a teacher sends `/skip` with their student number from `/students`. Students can't skip a project themselves. The word `status` alone is reserved and can't be used as an exercise title.
 
 ## Commands
 
@@ -106,14 +118,11 @@ The numbers for `/remove`, `/skip` and `/unskip` come from `/students`.
 - **Several bots in one group:** you may need to add the bot's username to a command, such as `/spin@YourBotUsername 5`.
 - **The number on the Join class message can fall behind** when many students tap at once, because Telegram limits how often a message can be edited. Every join is still saved. Send `/students` to see the full list.
 - **"The student list changed. Please spin again."** means someone joined, left, skipped or came back after the last spin.
-
-## Data
-
-Everything is stored in `group_spinner.db`, next to `bot.py`. It holds Telegram group IDs, user IDs, names, project topics, groups and exercise picks. To back it up, stop the bot and copy the file. Deleting the file erases all classes.
+- **Data:** everything is stored in `group_spinner.db`, next to `bot.py`. It holds Telegram group IDs, user IDs, names, project topics, groups and exercise picks. To back it up, stop the bot and copy the file. Deleting the file erases all classes.
 
 ## Tests
 
-```
+```sh
 pytest
 ```
 
