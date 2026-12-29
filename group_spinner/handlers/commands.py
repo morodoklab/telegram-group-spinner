@@ -23,7 +23,7 @@ from group_spinner.exercises import (
 )
 from group_spinner.groups import parse_size
 from group_spinner.i18n import LANGUAGE_NAMES, LANGUAGES, t
-from group_spinner.menu import set_chat_commands
+from group_spinner.menu import language_keyboard, language_text, set_chat_commands
 from group_spinner.projects import project_message, show_groups, spin
 from group_spinner.ui import reply
 
@@ -244,18 +244,7 @@ async def language_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     choice = " ".join(context.args).strip().lower()
     if not choice:
-        other = "km" if lang == "en" else "en"
-        await reply(
-            update,
-            context,
-            t(
-                lang,
-                "language_current",
-                current=LANGUAGE_NAMES[lang][lang],
-                other=other,
-                other_name=LANGUAGE_NAMES[lang][other],
-            ),
-        )
+        await reply(update, context, language_text(lang), language_keyboard(lang))
         return
     if choice not in LANGUAGES:
         await reply(update, context, t(lang, "language_invalid"))
