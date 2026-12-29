@@ -19,6 +19,13 @@ Students join the class **once**. The bot remembers them and includes them in ev
 
 A "teacher" is any admin of the Telegram group. One Telegram group is one class.
 
+**For exercises (separate from projects)**
+
+1. A teacher sends `/exercise Present chapter 3` to give one exercise to a random student.
+2. Or a teacher sends `/exercise 1-10` to give **Exercise 1** to **Exercise 10** to different random students.
+3. No student is picked again until everyone in the class has had a turn. `/exercise status` shows who was picked and who is left. The word `status` alone is reserved and can't be used as an exercise title.
+4. A teacher sends `/newsession` to start over: everyone can be picked again.
+
 ## Setup
 
 You need Python 3.11 or later and a Telegram account.
@@ -85,6 +92,10 @@ The bot works for as long as this program is running. Press `Ctrl+C` to stop it.
 | `/skip 4 7` | Admins | Leaves students out of the current project, for example when they're absent. |
 | `/unskip 4 7` | Admins | Puts them back. |
 | `/spin 5` | Admins | Makes draft groups of up to 5 students. Needs at least 3 students. |
+| `/exercise <title>` | Admins | Gives one exercise to a random student. |
+| `/exercise 1-10` | Admins | Gives Exercise 1 to Exercise 10 to different random students. |
+| `/exercise status` | Admins | Shows who was picked and who is left. This word alone can't be used as an exercise title. |
+| `/newsession` | Admins | Clears exercise picks so everyone can be picked again. |
 | `/help`, `/start` | Everyone | Explains the steps. |
 
 The numbers for `/remove`, `/skip` and `/unskip` come from `/students`.
@@ -98,7 +109,7 @@ The numbers for `/remove`, `/skip` and `/unskip` come from `/students`.
 
 ## Data
 
-Everything is stored in `group_spinner.db`, next to `bot.py`. It holds Telegram group IDs, user IDs, names, project topics and groups. To back it up, stop the bot and copy the file. Deleting the file erases all classes.
+Everything is stored in `group_spinner.db`, next to `bot.py`. It holds Telegram group IDs, user IDs, names, project topics, groups and exercise picks. To back it up, stop the bot and copy the file. Deleting the file erases all classes.
 
 ## Tests
 

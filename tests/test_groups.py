@@ -1,6 +1,6 @@
 import pytest
 
-from groups import SIZE_MISSING, check_size, make_groups, parse_size
+from group_spinner.groups import SIZE_MISSING, check_size, make_groups, parse_size
 
 
 @pytest.mark.parametrize(
