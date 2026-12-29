@@ -18,6 +18,8 @@ Group Spinner works inside one Telegram group, which is one class. Teachers run 
 
 Students join the class once. The bot remembers them and includes them in every project after that.
 
+The bot speaks English and Khmer. Each class starts in English, and an admin switches it with `/language km`.
+
 ## Setup
 
 You need Python 3.11 or later and a Telegram account.
@@ -108,6 +110,7 @@ To leave out a student who is absent from a project, a teacher sends `/skip` wit
 | `/exercise 1-10` | Admins | Gives Exercise 1 to Exercise 10 to different random students. |
 | `/exercise status` | Admins | Shows who was picked and who is left. This word alone can't be used as an exercise title. |
 | `/newsession` | Admins | Clears exercise picks so everyone can be picked again. |
+| `/language km` | Admins | Switches this class between English (`en`) and Khmer (`km`). |
 | `/help`, `/start` | Everyone | Explains the steps. |
 
 The numbers for `/remove`, `/skip` and `/unskip` come from `/students`.

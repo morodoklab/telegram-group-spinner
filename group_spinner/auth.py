@@ -8,12 +8,13 @@ from telegram import Update
 from telegram.error import NetworkError, TelegramError
 from telegram.ext import ContextTypes
 
-from group_spinner import ui
+from group_spinner import db, ui
+from group_spinner.i18n import t
 
 log = logging.getLogger("group_spinner")
 
-ADMINS_ONLY = "Only group admins can do this."
-ADMIN_CHECK_FAILED = "I couldn't check who the group admins are. Please try again."
+ADMINS_ONLY = t("en", "admins_only")
+ADMIN_CHECK_FAILED = t("en", "admin_check_failed")
 ADMIN_CHECK_ATTEMPTS = 3
 
 
@@ -36,6 +37,7 @@ def admin_command(handler):
     @wraps(handler)
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat, sender = update.effective_chat, update.effective_message.sender_chat
+        lang = db.get_language(context.bot_data["db"], chat.id)
         if sender is not None:
             # An admin posting anonymously sends messages as the group itself.
             allowed = sender.id == chat.id
@@ -44,10 +46,10 @@ def admin_command(handler):
                 allowed = await is_admin(context.bot, chat.id, update.effective_user.id)
             except TelegramError as error:
                 log.warning("Admin check failed: %s", error)
-                await ui.reply(update, context, ADMIN_CHECK_FAILED)
+                await ui.reply(update, context, t(lang, "admin_check_failed"))
                 return
         if not allowed:
-            await ui.reply(update, context, ADMINS_ONLY)
+            await ui.reply(update, context, t(lang, "admins_only"))
             return
         await handler(update, context)
 

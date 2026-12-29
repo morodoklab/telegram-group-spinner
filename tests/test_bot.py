@@ -56,6 +56,7 @@ def test_command_menu_shows_admin_commands_to_admins(tg):
         "spin",
         "exercise",
         "newsession",
+        "language",
         "help",
     ]
 
@@ -162,6 +163,7 @@ def test_long_class_list_is_split(tg):
 ADMIN_COMMANDS = [
     "/setupclass", "/students", "/remove 1", "/newproject X",
     "/skip 1", "/unskip 1", "/spin 2", "/exercise 1", "/newsession",
+    "/language km",
 ]
 
 

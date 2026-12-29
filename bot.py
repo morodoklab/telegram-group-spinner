@@ -9,7 +9,6 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 from telegram import (
-    BotCommand,
     BotCommandScopeAllChatAdministrators,
     BotCommandScopeAllGroupChats,
     BotCommandScopeDefault,
@@ -32,6 +31,7 @@ from group_spinner.handlers.callbacks import on_button
 from group_spinner.handlers.commands import (
     exercise_command,
     help_command,
+    language_command,
     new_project,
     new_session,
     private_command,
@@ -48,35 +48,17 @@ from group_spinner.handlers.members import (
     on_members_message,
     on_migrate,
 )
+from group_spinner.menu import ADMIN_COMMANDS, PUBLIC_COMMANDS, commands
 
 log = logging.getLogger("group_spinner")
 
 BASE_DIR = Path(__file__).resolve().parent
 
 
-PUBLIC_COMMANDS = [
-    ("help", "Show the instructions"),
-    ("start", "Start using the bot"),
-]
-
-ADMIN_COMMANDS = [
-    ("setupclass", "Post the Join class button"),
-    ("students", "List the class and student numbers"),
-    ("remove", "Remove students: /remove 12"),
-    ("newproject", "Start a project: /newproject Topic"),
-    ("skip", "Leave students out: /skip 4 7"),
-    ("unskip", "Put students back: /unskip 4 7"),
-    ("spin", "Make groups: /spin 5"),
-    ("exercise", "Give exercises: /exercise Title, /exercise 1-10 or /exercise status"),
-    ("newsession", "Start a new exercise session"),
-    ("help", "Show the instructions"),
-]
-
-
 async def set_commands(app: Application) -> None:
     """Register the menu shown when someone types / in Telegram."""
-    public = [BotCommand(name, text) for name, text in PUBLIC_COMMANDS]
-    admin = [BotCommand(name, text) for name, text in ADMIN_COMMANDS]
+    public = commands(PUBLIC_COMMANDS, "en")
+    admin = commands(ADMIN_COMMANDS, "en")
     try:
         await app.bot.set_my_commands(public, scope=BotCommandScopeDefault())
         await app.bot.set_my_commands(public, scope=BotCommandScopeAllGroupChats())
@@ -147,6 +129,7 @@ def build_app(token: str, conn, request=None) -> Application:
         "spin": spin_command,
         "exercise": exercise_command,
         "newsession": new_session,
+        "language": language_command,
     }.items():
         app.add_handler(CommandHandler(name, handler, in_group))
     app.add_handler(CallbackQueryHandler(on_button))

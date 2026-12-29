@@ -4,7 +4,9 @@ import math
 import random
 import re
 
-SIZE_MISSING = "Please add a group size, for example /spin 5."
+from group_spinner.i18n import t
+
+SIZE_MISSING = t("en", "size_missing")
 
 
 def parse_size(text: str) -> int | None:
@@ -13,22 +15,16 @@ def parse_size(text: str) -> int | None:
     return int(text) if re.fullmatch(r"[+-]?\d{1,9}", text) else None
 
 
-def check_size(size: int | None, count: int) -> str | None:
+def check_size(size: int | None, count: int, lang: str = "en") -> str | None:
     """Return the reason why count students can't be split, or None if they can."""
     if size is None:
-        return SIZE_MISSING
+        return t(lang, "size_missing")
     if size < 2:
-        return "Group size must be at least 2."
+        return t(lang, "size_min")
     if count < 3:
-        return (
-            f"Only {count} taking part so far. "
-            "At least 3 students are needed to make groups."
-        )
+        return t(lang, "not_enough", count=count)
     if size >= count:
-        return (
-            f"Not possible: only {count} students are taking part, so I can't make "
-            f"groups of {size}. Try a size from 2 to {count - 1}."
-        )
+        return t(lang, "impossible_size", count=count, size=size, max=count - 1)
     return None
 
 

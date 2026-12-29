@@ -4,8 +4,13 @@ import random
 from html import escape
 
 from group_spinner import db
+from group_spinner.i18n import t
 
-NO_STUDENTS = "Nobody has joined the class yet."
+NO_STUDENTS = t("en", "no_students")
+
+
+def exercise_title(number, lang: str = "en") -> str:
+    return t(lang, "exercise_title", number=number)
 
 
 def assign_exercises(conn, chat_id: int, titles: list[str]) -> tuple[list[tuple], list[int]]:
@@ -57,27 +62,29 @@ def mention(student) -> str:
     return f'<a href="tg://user?id={student["user_id"]}">{name}</a>'
 
 
-def announcement_text(pairs: list[tuple]) -> str:
+def announcement_text(pairs: list[tuple], lang: str = "en") -> str:
     if len(pairs) == 1:
         student, title = pairs[0]
-        return (
-            f"<b>Exercise: {escape(title)}</b>\n"
-            f"{mention(student)}, this exercise is yours."
+        return t(
+            lang,
+            "exercise_single",
+            title=escape(title),
+            student=mention(student),
         )
-    lines = ["<b>Exercises</b>"]
+    lines = [t(lang, "exercises_heading")]
     lines += [
         f"{escape(title)}: {mention(student)}" for student, title in pairs
     ]
     return "\n".join(lines)
 
 
-def status_text(conn, chat_id: int) -> str:
+def status_text(conn, chat_id: int, lang: str = "en") -> str:
     active = db.active_students(conn, chat_id)
     if not active:
-        return NO_STUDENTS
+        return t(lang, "no_students")
     round_no = db.exercise_round(conn, chat_id)
     if round_no == 0:
-        return f"No exercises assigned yet. {len(active)} students in the class."
+        return t(lang, "status_none", count=len(active))
     by_id = {student["user_id"]: student for student in active}
     picked = [
         (by_id[row["user_id"]], row["title"])
@@ -86,16 +93,16 @@ def status_text(conn, chat_id: int) -> str:
     ]
     picked_ids = {student["user_id"] for student, _ in picked}
     remaining = [student for student in active if student["user_id"] not in picked_ids]
-    lines = [f"{len(picked)} of {len(active)} picked"]
+    lines = [t(lang, "status_count", picked=len(picked), total=len(active))]
     if picked:
         lines.append("")
-        lines.append("Picked:")
+        lines.append(t(lang, "status_picked"))
         lines += [
             f"- <b>{escape(student['name'])}</b>: {escape(title)}"
             for student, title in picked
         ]
     if remaining:
         lines.append("")
-        lines.append("Not picked yet:")
+        lines.append(t(lang, "status_not_picked"))
         lines += [f"- <b>{escape(student['name'])}</b>" for student in remaining]
     return "\n".join(lines)

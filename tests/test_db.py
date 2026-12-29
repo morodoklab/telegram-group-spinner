@@ -143,3 +143,43 @@ def test_data_survives_a_restart(tmp_path):
     second = db.connect(path)
     assert ids(db.active_students(second, CHAT)) == [1]
     second.close()
+
+
+def test_language_defaults_to_english_without_a_class(conn):
+    assert db.get_language(conn, -999) == "en"
+
+
+def test_language_is_saved_and_follows_a_chat_id_change(tmp_path):
+    path = tmp_path / "test.db"
+    first = db.connect(path)
+    db.create_class(first, CHAT)
+    assert db.get_language(first, CHAT) == "en"
+    db.set_language(first, CHAT, "km")
+    assert db.change_chat_id(first, CHAT, -100200) is True
+    first.close()
+    second = db.connect(path)
+    assert db.get_language(second, -100200) == "km"
+    assert len(db.active_students(second, -100200)) == 0
+    second.close()
+
+
+def test_old_database_gets_a_language_column(tmp_path):
+    path = tmp_path / "old.db"
+    raw = sqlite3.connect(path)
+    raw.execute(
+        "CREATE TABLE classes (chat_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL)"
+    )
+    raw.execute("INSERT INTO classes VALUES (?, ?)", (CHAT, "2026-01-01T00:00:00+00:00"))
+    raw.commit()
+    raw.close()
+    conn = db.connect(path)
+    assert db.get_language(conn, CHAT) == "en"
+    db.set_language(conn, CHAT, "km")
+    assert db.get_language(conn, CHAT) == "km"
+    conn.close()
+
+
+def test_unknown_language_is_rejected_by_the_database(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        db.set_language(conn, CHAT, "fr")
+
