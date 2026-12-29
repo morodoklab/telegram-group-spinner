@@ -31,9 +31,14 @@ def menu_calls(calls):
 def test_language_is_english_by_default(tg):
     tg.join(11, 12, 13)
     assert db.get_language(tg.conn, CHAT) == "en"
-    assert tg.command("/language") == (
-        "Current language: English. Use /language km to switch to Khmer."
-    )
+    calls = command_calls(tg, "/language")
+    sent = [c for c in calls if c.method == "sendMessage"]
+    assert sent[0].text == "Current language: English. Choose a language:"
+    buttons = sent[0].reply_markup["inline_keyboard"][0]
+    assert [(b["text"], b["callback_data"]) for b in buttons] == [
+        ("✓ English", "lang:en"),
+        ("ខ្មែរ", "lang:km"),
+    ]
 
 
 def test_language_requires_a_class(tg):
@@ -59,9 +64,14 @@ def test_switching_to_khmer_translates_messages_and_buttons(tg):
     tg.join(11, 12, 13)
     assert tg.command("/language km") == "ភាសាត្រូវបានកំណត់ទៅជាភាសាខ្មែរ។"
     assert db.get_language(tg.conn, CHAT) == "km"
-    assert tg.command("/language") == (
-        "ភាសាបច្ចុប្បន្ន៖ ខ្មែរ។ ប្រើ /language en ដើម្បីប្ដូរទៅជាភាសាអង់គ្លេស។"
-    )
+    calls = command_calls(tg, "/language")
+    sent = [c for c in calls if c.method == "sendMessage"]
+    assert sent[0].text == "ភាសាបច្ចុប្បន្ន៖ ខ្មែរ។ សូមជ្រើសរើសភាសា៖"
+    buttons = sent[0].reply_markup["inline_keyboard"][0]
+    assert [(b["text"], b["callback_data"]) for b in buttons] == [
+        ("English", "lang:en"),
+        ("✓ ខ្មែរ", "lang:km"),
+    ]
 
     calls = command_calls(tg, "/setupclass")
     sent = [c for c in calls if c.method == "sendMessage"]
@@ -145,6 +155,51 @@ def test_language_buttons_and_popups_follow_the_language(tg):
     assert edits == []
     popup, _ = tg.tap("again:1:1:", 11)
     assert popup == "មានតែអ្នកគ្រប់គ្រងក្រុមប៉ុណ្ណោះដែលអាចធ្វើបែបនេះបាន។"
+
+
+def test_tapping_language_buttons_switches_and_removes_the_buttons(tg):
+    tg.join(11, 12, 13)
+    popup, edits = tg.tap("lang:km", 1, message_id=700)
+    assert popup == "ភាសាត្រូវបានកំណត់ទៅជាភាសាខ្មែរ។"
+    assert db.get_language(tg.conn, CHAT) == "km"
+    assert edits[0].message_id == 700
+    assert edits[0].text == "ភាសាត្រូវបានកំណត់ទៅជាភាសាខ្មែរ។"
+    assert not hasattr(edits[0], "reply_markup")
+
+    popup, edits = tg.tap("lang:en", 1, message_id=700)
+    assert popup == "Language set to English."
+    assert db.get_language(tg.conn, CHAT) == "en"
+    assert edits[0].text == "Language set to English."
+    assert not hasattr(edits[0], "reply_markup")
+
+
+def test_language_buttons_are_admin_only(tg):
+    tg.join(11, 12, 13)
+    popup, edits = tg.tap("lang:km", 11)
+    assert popup == ADMINS_ONLY
+    assert edits == []
+    assert db.get_language(tg.conn, CHAT) == "en"
+
+
+def test_unknown_language_button_is_refused(tg):
+    tg.join(11, 12, 13)
+    popup, edits = tg.tap("lang:fr", 1)
+    assert popup == "This is an old message"
+    assert edits == []
+    assert db.get_language(tg.conn, CHAT) == "en"
+
+
+def test_language_button_updates_the_menu_for_this_chat(tg):
+    tg.join(11)
+    calls = tg.update(callback_query={
+        "id": "1", "from": {"id": 1, "is_bot": False, "first_name": "Teacher"},
+        "chat_instance": "1", "data": "lang:km",
+        "message": {"message_id": 500, "date": 1, "text": "x",
+                    "chat": {"id": CHAT, "type": "supergroup"}},
+    })
+    menus = menu_calls(calls)
+    assert menus["chat"]["help"] == "បង្ហាញការណែនាំ"
+    assert menus["chat_administrators"]["spin"] == "បង្កើតក្រុម៖ /spin 5"
 
 
 @pytest.mark.parametrize("key", ["admins_only", "no_class", "size_min", "old_message"])

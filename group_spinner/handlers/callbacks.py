@@ -10,7 +10,8 @@ from telegram.ext import ContextTypes
 from group_spinner import db
 from group_spinner.auth import is_admin
 from group_spinner.class_list import join_keyboard, join_text
-from group_spinner.i18n import t
+from group_spinner.i18n import LANGUAGE_NAMES, LANGUAGES, t
+from group_spinner.menu import set_chat_commands
 from group_spinner.projects import show_groups, spin
 from group_spinner.ui import answer, edit
 
@@ -122,9 +123,33 @@ async def on_confirm(update, context, project, message_ids: list[int]) -> None:
         await answer(query, t(lang, "groups_saved_but_not_updated"), alert=True)
 
 
+async def on_language(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str) -> None:
+    query, conn = update.callback_query, context.bot_data["db"]
+    chat_id = update.effective_chat.id
+    lang = db.get_language(conn, chat_id)
+    try:
+        allowed = await is_admin(context.bot, chat_id, query.from_user.id)
+    except TelegramError as error:
+        log.warning("Admin check failed: %s", error)
+        await answer(query, t(lang, "admin_check_failed"), alert=True)
+        return
+    if not allowed:
+        await answer(query, t(lang, "admins_only"), alert=True)
+        return
+    if code not in LANGUAGES:
+        await answer(query, t(lang, "old_message"), alert=True)
+        return
+    db.set_language(conn, chat_id, code)
+    await set_chat_commands(context.bot, chat_id, code)
+    message = t(code, "language_set", language=LANGUAGE_NAMES[code][code])
+    await answer(query, message)
+    await edit(context.bot, chat_id, query.message.message_id, message)
+
+
 BUTTONS = {
     "join": on_join,
     "skip": on_old_skip,
     "again": on_spin_again,
     "confirm": on_confirm,
+    "lang": on_language,
 }

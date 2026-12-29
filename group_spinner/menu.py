@@ -2,10 +2,16 @@
 
 import logging
 
-from telegram import BotCommand, BotCommandScopeChat, BotCommandScopeChatAdministrators
+from telegram import (
+    BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeChatAdministrators,
+    InlineKeyboardMarkup,
+)
 from telegram.error import TelegramError
 
-from group_spinner.i18n import t
+from group_spinner.i18n import LANGUAGE_NAMES, LANGUAGES, t
+from group_spinner.ui import button
 
 log = logging.getLogger("group_spinner")
 
@@ -28,6 +34,25 @@ ADMIN_COMMANDS = [
 
 def commands(names: list[str], lang: str) -> list[BotCommand]:
     return [BotCommand(name, t(lang, f"cmd_{name}")) for name in names]
+
+
+def language_text(lang: str) -> str:
+    return t(lang, "language_choose", current=LANGUAGE_NAMES[lang][lang])
+
+
+def language_keyboard(lang: str) -> InlineKeyboardMarkup:
+    """Offer English and Khmer, marking the one in use."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                button(
+                    ("✓ " if code == lang else "") + LANGUAGE_NAMES[code][code],
+                    f"lang:{code}",
+                )
+                for code in LANGUAGES
+            ]
+        ]
+    )
 
 
 async def set_chat_commands(bot, chat_id: int, lang: str) -> None:
